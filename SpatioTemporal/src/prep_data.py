@@ -1,4 +1,3 @@
-
 import argparse
 import csv
 import os
@@ -92,6 +91,27 @@ def top_share(counts, frac):
     return float(c[:max(1, int(frac * c.size))].sum() / c.sum())
 
 
+# ---------------------------------------------------------------- ties between coordinates
+def break_ties(a, b):
+    """Make the values of coordinate a distinct without changing their order (de Berg et al., Computational Geometry, Sec. 5.5, "composite numbers"): points with the same a are ordered by b and moved apart by less than
+    half the smallest gap between distinct values of a. Different values keep their order; the largest shift is
+    below half the GPS resolution (Porto: < 4.5e-6 degrees, about 0.5 m)."""
+    u = np.unique(a)
+    if len(u) == len(a):
+        return a.copy()                                   # already distinct (e.g. the uniform data)
+    gap = np.diff(u).min()
+    order = np.lexsort((b, a))                            # by a, ties by b
+    sa = a[order]
+    first = np.r_[True, sa[1:] != sa[:-1]]                # start of each group of equal a
+    start = np.maximum.accumulate(np.where(first, np.arange(len(sa)), 0))
+    k = np.arange(len(sa)) - start                        # position inside the group: 0, 1, ...
+    size = np.bincount(np.cumsum(first) - 1)[np.cumsum(first) - 1]
+    out = np.empty_like(a)
+    out[order] = sa + 0.5 * gap * k / size                # shift in [0, gap/2)
+    assert len(np.unique(out)) == len(out)
+    return out
+
+
 # ---------------------------------------------------------------- sample and save
 def finish(name, ts, lat, lon, rng):
     n = 1 << LOG2N
@@ -110,6 +130,11 @@ def finish(name, ts, lat, lon, rng):
     pts = np.unique(np.stack([lat[inside], lon[inside]], axis=1), axis=0)
     assert len(pts) >= n, f"{name}: only {len(pts)} distinct locations"
     pts = pts[rng.choice(len(pts), n, replace=False)]
+    # GPS coordinates are rounded, so many points share a latitude or a longitude. Like the kd-tree literature
+    # (points in general position), we make every coordinate distinct; then every median split is exact.
+    la, lo = break_ties(pts[:, 0], pts[:, 1]), break_ties(pts[:, 1], pts[:, 0])
+    assert lat0 <= la.min() and la.max() < lat1 and lon0 <= lo.min() and lo.max() < lon1
+    pts = np.stack([la, lo], axis=1)
     np.savez_compressed(os.path.join(OUT, f"{name}_2d.npz"), lat=pts[:, 0], lon=pts[:, 1],
                         domain=np.array(BOX[name]), N=n)
 

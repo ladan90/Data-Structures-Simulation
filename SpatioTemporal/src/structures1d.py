@@ -46,6 +46,13 @@ class CDag1D:
         out.append((level + 1, lo + h, hi))                 # w_c
         return out
 
+    def _check_query(self, x, s):
+        """Q = [x, x+s) must be non-empty and inside [0, M) (so the root contains Q). Returns (qa, qb)."""
+        qa, qb = x, x + s
+        if not (s > 0 and 0 <= qa and qb <= self.M):
+            raise ValueError(f"query [{qa}, {qb}) must be non-empty and inside [0, {self.M})")
+        return qa, qb
+
     def contains(self, node, qa, qb):
         """True iff Q = [qa, qb) is inside range_v."""
         return self.y[node[1]] <= qa and qb <= self.y[node[2]]
@@ -54,7 +61,7 @@ class CDag1D:
     def tree_src(self, x, s):
         """SRC on the Tree part (children w_1 and w_c only): the nodes containing Q form one root path, and the
         answer is its last node. Used as a check. Returns (level, size)."""
-        qa, qb = x, x + s
+        qa, qb = self._check_query(x, s)
         node = self.root
         while node[2] - node[1] > 1:
             level, lo, hi = node
@@ -69,16 +76,16 @@ class CDag1D:
         return node[0], node[2] - node[1]
 
     def rand_exh_src(self, x, s, rng):
-        """Randomized exhaustive SRC-search for Q = [x, x+s).
+        """Randomized exhaustive SRC-search (PODS Algorithm 4) for Q = [x, x+s).
         rng must be a numpy Generator, np.random.default_rng(seed).
-        Returns (level, size, ncand, visited, tested):
+        Returns (level, level_deep, size, ncand, visited, tested):
           level, size = level and |D_v| of the returned node,
+          level_deep  = level of a deepest candidate (= level when N is a power of two, as in our experiments),
           ncand       = number of candidates (valid nodes of minimum |D_v|),  entropy = log2(ncand),
           visited     = number of nodes containing Q (search cost),
-          tested      = number of containment tests (one per distinct node reached, including the root)."""
-        qa, qb = x, x + s
-        if not (s > 0 and 0 <= qa and qb <= self.M):
-            raise ValueError(f"query [{qa}, {qb}) must be non-empty and inside [0, {self.M})")
+          tested      = number of containment tests (one per distinct node reached, including the root;
+                        the root contains Q because Q is checked to lie inside [0, M))."""
+        qa, qb = self._check_query(x, s)
         stack, explored = [self.root], {self.root}
         best, cands = self.N, [self.root]
         visited, tested = 0, 1
@@ -97,4 +104,4 @@ class CDag1D:
                     if self.contains(w, qa, qb):
                         stack.append(w)
         v = cands[rng.integers(len(cands))]
-        return v[0], best, len(cands), visited, tested
+        return v[0], max(w[0] for w in cands), best, len(cands), visited, tested
