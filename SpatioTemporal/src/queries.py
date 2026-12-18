@@ -1,9 +1,12 @@
 import os
 import time
+
 import numpy as np
 
 # ---------------------------------------------------------------- settings
-SIZES = {"p01": 0.01, "p05": 0.05, "p005": 0.005}   # small, medium, very small: share of the domain (p005 last keeps the seeds of p01, p05)
+# query size p = share of the domain (length in 1D, area in 2D): 1%, 0.01%, 0.1% (one decade apart).
+# Every size has its own seed from its position; p01 stays first, so its files do not change.
+SIZES = {"p01": 0.01, "p0001": 0.0001, "p001": 0.001}
 Q = 10_000                               # queries per setting
 SEED = 66
 DATASETS = ["uniform", "porto", "nyc"]
@@ -70,7 +73,7 @@ if __name__ == "__main__":
             # how many keys the queries hold, as a share of N: median and the 5%-95% range
             def share(x, N):
                 a, b, c = np.percentile(100 * x / N, [5, 50, 95])
-                return f"{b:5.1f}% ({a:.1f}-{c:.1f})"
+                return f"{b:6.2f}% ({a:.2f}-{c:.2f})"
             print(f"{name:8s} {tag}: keys inside, % of N, median (5%-95%): "
                   f"1D {share(n1, len(times))} | 2D {share(n2, len(lat))} | {time.time() - t:.0f} s")
     print("saved all query files in", os.path.normpath(OUT))

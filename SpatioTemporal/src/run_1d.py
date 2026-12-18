@@ -14,15 +14,15 @@ RESULTS = os.path.join(HERE, "..", "results")
 
 STRUCTURES = {"Tree": 2, "3-DAG": 3, "5-DAG": 5}     # name -> c
 DATASETS = ["uniform", "porto", "nyc"]
-SIZES = ["p01", "p05", "p005"]
+SIZES = ["p01", "p0001", "p001"]                              # 1%, 0.01%, 0.1%
 SEED = 66                                            # seed of the random choice among the candidates
 
 
-def run(dataset, size, structures):
+def run(dataset, size, structures, limit=None):
     d = np.load(os.path.join(DATA, f"{dataset}_1d.npz"))
     times, M = d["times"], int(d["M"])
     z = np.load(os.path.join(QUERIES, f"{dataset}_1d_{size}.npz"))
-    Q, nin = z["queries"], z["nin"]
+    Q, nin = z["queries"][:limit], z["nin"][:limit]
     print(f"{dataset} 1D {size}: N = {len(times):,}, {len(Q):,} queries, "
           f"median |D cap Q| = {int(np.median(nin)):,}", flush=True)
     rec = {"queries": Q, "nin": nin, "N": len(times), "M": M, "p": z["p"]}
@@ -63,7 +63,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--datasets", nargs="*", default=DATASETS, choices=DATASETS)
     ap.add_argument("--sizes", nargs="*", default=SIZES, choices=SIZES)
+    ap.add_argument("--limit", type=int, default=None, help="use only the first LIMIT queries (for slow settings)")
     a = ap.parse_args()
     for dataset in a.datasets:
         for size in a.sizes:
-            run(dataset, size, STRUCTURES)
+            run(dataset, size, STRUCTURES, a.limit)
