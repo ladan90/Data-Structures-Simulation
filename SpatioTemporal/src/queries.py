@@ -3,7 +3,7 @@ import time
 import numpy as np
 
 # ---------------------------------------------------------------- settings
-SIZES = {"p01": 0.01, "p05": 0.05}      # small and medium query, share of the domain
+SIZES = {"p01": 0.01, "p05": 0.05, "p005": 0.005}   # small, medium, very small: share of the domain (p005 last keeps the seeds of p01, p05)
 Q = 10_000                               # queries per setting
 SEED = 66
 DATASETS = ["uniform", "porto", "nyc"]
