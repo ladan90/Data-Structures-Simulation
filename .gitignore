@@ -21,8 +21,4 @@ results_smoke/
 !1D/figures/**/*_summary_table.csv
 
 
-# SpatioTemporal study
-SpatioTemporal/data/raw/
 
-!SpatioTemporal/figures/summary.csv
-SpatioTemporal/results/partial/
