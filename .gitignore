@@ -20,3 +20,7 @@ results_smoke/
 *.csv
 !1D/figures/**/*_summary_table.csv
 
+
+# SpatioTemporal study
+SpatioTemporal/data/raw/
+SpatioTemporal/results/
