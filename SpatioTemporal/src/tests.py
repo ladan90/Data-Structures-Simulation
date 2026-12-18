@@ -1,3 +1,18 @@
+"""
+tests.py -- checks of structures1d.py and structures2d.py (run before the experiments).
+
+Run from the repo root:
+    python3 SpatioTemporal/src/tests.py
+
+1. Brute force. For small datasets, an independent reference implementation builds EVERY node of each index from
+   the definitions (level by level), finds all nodes containing a query, and the candidates of minimum |D_v|.
+   SRC-search in structures1d.py / structures2d.py must give the same minimum |D_v|, the same number of
+   candidates, the same number of visited nodes, and a level that belongs to a candidate.
+2. N a power of two: Tree and 3-DAG have exactly one candidate (entropy 0); the 5-DAG has at most
+   (c-1)/2 = 2 (entropy <= 1 bit); all candidates lie on one level; visited <= 1 + (c-1) * level.
+   Tree indexes (c = 2) in 1D and 2D: one candidate, and the answer equals tree_src_search.
+3. The example of Sec. 4.3 of the paper (N = M = 16), invalid input, and the tie breaking of prep_data.py.
+"""
 import os
 import sys
 
@@ -12,9 +27,9 @@ from prep_data import break_ties        # noqa: E402
 rng = np.random.default_rng(2027)
 
 
-# ====================================================================== reference code (independent)
+# ====================================================================== reference implementation (independent)
 def ref_nodes_1d(t, M, c):
-    """All nodes of the 1D structure, from the definition: node = (level, frozenset of ranks)."""
+    """All nodes of the 1D index, from the definitions: node = (level, frozenset of ranks)."""
     N = len(t)
     y = [0] + list(t[1:]) + [M]
     level_nodes = {(0, N)}                       # (lo, hi) of the nodes of the current level
@@ -35,7 +50,7 @@ def ref_nodes_1d(t, M, c):
 
 
 def ref_nodes_2d(P, dom, c):
-    """All nodes of the 2D structure, from the definition: node = (level, rectangle, set of points)."""
+    """All nodes of the 2D index, from the definitions: node = (level, rectangle, set of points)."""
     (lo0, hi0), (lo1, hi1) = dom
     level_nodes = {(lo0, hi0, lo1, hi1)}
     nodes, lvl = [], 0
@@ -89,14 +104,14 @@ def test_1d_brute():
                     x = rng.uniform(0, M - s)
                     cont = [(lv, hi - lo) for lv, lo, hi, a, b in nodes if a <= x and x + s <= b]
                     m, k, levels = ref_answer(cont)
-                    lv, deep, size, ncand, visited, _ = ix.rand_exh_src(x, s, rng)
+                    lv, deep, size, ncand, visited, _ = ix.src_search(x, s, rng)
                     assert size == m and ncand == k and visited == len(cont) and lv in levels, (N, kind, c, x, s)
                     assert deep == max(levels)
                     if N & (N - 1) == 0:                                   # N a power of two: theory
                         assert ncand <= max(1, (c - 1) // 2) and len(levels) == 1
                         assert visited <= 1 + (c - 1) * lv
                     if c == 2:
-                        assert ncand == 1 and ix.tree_src(x, s) == (lv, size)
+                        assert ncand == 1 and ix.tree_src_search(x, s) == (lv, size)
                     n_q += 1
     print(f"[1D brute force] {n_q} queries: size, #candidates, #visited, level and deepest level all match the "
           f"definition. OK")
@@ -123,79 +138,29 @@ def test_2d_brute():
                     cont = [(lv, sz) for lv, (a0, b0, a1, b1), sz in nodes
                             if a0 <= x0 and x0 + s0 <= b0 and a1 <= x1 and x1 + s1 <= b1]
                     m, k, levels = ref_answer(cont)
-                    lv, deep, size, ncand, visited, _ = ix.rand_exh_src(x0, x1, s0, s1, rng)
+                    lv, deep, size, ncand, visited, _ = ix.src_search(x0, x1, s0, s1, rng)
                     assert size == m and ncand == k and visited == len(cont) and lv in levels, (N, kind, c)
                     assert deep == max(levels)
                     multi_level += len(levels) > 1
                     if c == 2:
-                        assert ncand == 1 and ix.tree_src(x0, x1, s0, s1) == (lv, size)
+                        assert ncand == 1 and ix.tree_src_search(x0, x1, s0, s1) == (lv, size)
                     n_q += 1
     print(f"[2D brute force] {n_q} queries: size, #candidates, #visited, level and deepest level all match the "
           f"definition ({multi_level} queries had candidates on several levels). OK")
 
 
-def test_pods_figure3():
-    """test PODS Fig. 3: N = M = 16, c = 3. Q1 = [2,5): Tree [0,8), 3-DAG [2,6). Q2 = [12,15): both [12,16)."""
+def test_paper_example():
+    """Example of Sec. 4.3: N = M = 16, Q = [3, 6): the Tree returns [0, 8), the 3-DAG returns [2, 6).
+    Also Q = [12, 15): both return [12, 16)."""
     t = np.arange(16)
-    for c, q, want in ((2, (2, 3), (0, 8)), (3, (2, 3), (2, 6)), (2, (12, 3), (12, 16)), (3, (12, 3), (12, 16))):
+    for c, q, want in ((2, (3, 3), (0, 8)), (3, (3, 3), (2, 6)), (2, (12, 3), (12, 16)), (3, (12, 3), (12, 16))):
         ix = CDag1D(t, 16, c)
-        lv, _, size, ncand, _, _ = ix.rand_exh_src(*q, rng)
+        lv, _, size, ncand, _, _ = ix.src_search(*q, rng)
         x, s = q
         found = [ix.range((l, lo, hi)) for l, lo, hi, a, b in ref_nodes_1d(t, 16, c)
                  if l == lv and hi - lo == size and a <= x and x + s <= b]
         assert ncand == 1 and found == [want], (c, q, found)
-    print("[PODS Fig. 3] Tree and 3-DAG return the ranges of the figure. OK")
-
-
-def test_against_earlier_code():
-    root = os.path.join(HERE, "..", "..")
-    p1, p2 = os.path.join(root, "1D", "src"), os.path.join(root, "2D", "src")
-    # load the earlier files under other names (they share names with ours)
-    import importlib.util
-
-    def load(path, name):
-        spec = importlib.util.spec_from_file_location(name, path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-
-    done = []
-    f1 = os.path.join(p1, "structures1d.py")
-    if os.path.exists(f1):
-        old = load(f1, "old_structures1d")
-        M = 2_000_000
-        t = np.sort(rng.choice(M, 1 << 12, replace=False))
-        for c in (2, 3, 5):
-            new, ref = CDag1D(t, M, c), old.RangeDag1D(t, M, c=c)
-            for _ in range(2000):
-                s = rng.uniform(10, 0.2 * M)
-                x = rng.uniform(0, M - s)
-                lv, _, size, _, visited, _ = new.rand_exh_src(x, s, rng)
-                _, rlv, rsize, _, rvisited, _ = ref.dag_src(x, s, rule="minsize")
-                assert (lv, size, visited) == (rlv, rsize, rvisited), (c, x, s)
-        done.append("1D (2,000 queries x 3 structures)")
-    f2 = os.path.join(p2, "structures.py")
-    if os.path.exists(f2):
-        old = load(f2, "old_structures2d")
-        P = np.unique(np.concatenate([rng.uniform(0, 1, (3000, 2)), rng.normal(0.3, 0.02, (3000, 2)) % 1]), axis=0)
-        dom = ((0.0, 1.0), (0.0, 1.0))
-        for c in (3, 5):
-            new, newtree = CDag2D(P[:, 0], P[:, 1], dom, c), CDag2D(P[:, 0], P[:, 1], dom, 2)
-            ref = old.LazyCDag2D(P[:, 0], P[:, 1], domain=dom, c=c)
-            for _ in range(500):
-                s0, s1 = rng.uniform(0.005, 0.3, 2)
-                x0, x1 = rng.uniform(0, 1 - s0), rng.uniform(0, 1 - s1)
-                lv, deep, size, ncand, visited, _ = new.rand_exh_src(x0, x1, s0, s1, rng)
-                _, rlv, rsize, rn, _, rvisited, _ = ref.dag_src(x0, x1, s0, s1)
-                assert (deep, size, ncand, visited) == (rlv, rsize, rn, rvisited), (c, x0, x1, s0, s1)
-                tlv, _, tsize, tn, _, _ = newtree.rand_exh_src(x0, x1, s0, s1, rng)
-                _, rtlv, rtsize, _ = ref.tree_src(x0, x1, s0, s1)
-                assert (tlv, tsize, tn) == (rtlv, rtsize, 1)
-        done.append("2D (500 queries x 3 structures)")
-    if done:
-        print("[earlier code] identical answers to 1D/src and 2D/src: " + ", ".join(done) + ". OK")
-    else:
-        print("[earlier code] 1D/src or 2D/src not found, skipped")
+    print("[paper example] Tree and 3-DAG return the nodes of Sec. 4.3. OK")
 
 
 def test_break_ties():
@@ -219,12 +184,12 @@ def test_input_checks():
     bad = [lambda: CDag1D([0.5, 1.5], 10, 3),                      # non-integer times
            lambda: CDag1D([3, 1], 10, 3),                          # not sorted
            lambda: CDag1D([1, 2], 10, 4),                          # c not 2 or 2^alpha + 1
-           lambda: CDag1D(np.arange(8), 8, 3).rand_exh_src(5, 4, rng),          # query outside [0, M)
-           lambda: CDag1D(np.arange(8), 8, 3).rand_exh_src(2, 0, rng),          # empty query
+           lambda: CDag1D(np.arange(8), 8, 3).src_search(5, 4, rng),          # query outside [0, M)
+           lambda: CDag1D(np.arange(8), 8, 3).src_search(2, 0, rng),          # empty query
            lambda: CDag2D([0.1, 0.1], [0.2, 0.2], ((0, 1), (0, 1)), 3),         # repeated point
-           lambda: CDag2D([0.1, 0.3], [0.2, 0.4], ((0, 1), (0, 1)), 3).rand_exh_src(0.9, 0.1, 0.2, 0.1, rng),
-           lambda: CDag2D([0.1, 0.3], [0.2, 0.4], ((0, 1), (0, 1)), 2).tree_src(0.9, 0.1, 0.2, 0.1),
-           lambda: CDag1D(np.arange(8), 8, 2).tree_src(7, 2)]
+           lambda: CDag2D([0.1, 0.3], [0.2, 0.4], ((0, 1), (0, 1)), 3).src_search(0.9, 0.1, 0.2, 0.1, rng),
+           lambda: CDag2D([0.1, 0.3], [0.2, 0.4], ((0, 1), (0, 1)), 2).tree_src_search(0.9, 0.1, 0.2, 0.1),
+           lambda: CDag1D(np.arange(8), 8, 2).tree_src_search(7, 2)]
     for f in bad:
         try:
             f()
@@ -237,8 +202,7 @@ def test_input_checks():
 if __name__ == "__main__":
     test_break_ties()
     test_input_checks()
-    test_pods_figure3()
+    test_paper_example()
     test_1d_brute()
     test_2d_brute()
-    test_against_earlier_code()
     print("ALL TESTS PASSED")

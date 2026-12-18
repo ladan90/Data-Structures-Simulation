@@ -1,3 +1,19 @@
+"""
+run_1d.py -- temporal (1D) experiments (Sec. 5 and 6 of the paper).
+
+Run from the repo root (after prep_data.py and queries.py):
+    python3 SpatioTemporal/src/run_1d.py                            # all datasets and sizes
+    python3 SpatioTemporal/src/run_1d.py --datasets nyc --sizes p01  # one setting only
+
+Indexes (structures1d.py): Tree = CDag1D(c=2),  3-DAG = CDag1D(c=3),  5-DAG = CDag1D(c=5).
+Every query is answered by SRC-search (Algorithm 1 of the paper, randomized exhaustive SRC-search) with a seeded
+random generator. For every query and index it records
+    level (of the returned node), level_deep (deepest candidate; equal to level since N = 2^19), size = |D_v|,
+    nin = |D cap Q|, fp = size - nin (false positives), acc = size / nin (accuracy A),
+    ncand = |C(Q)| (candidates), entropy = log2(ncand), visited (search cost = nodes containing Q),
+    tested (containment tests), time_us (search time in microseconds)
+and saves them to SpatioTemporal/results/<dataset>_1d_<size>.npz as fields "<index>|<field>".
+"""
 import argparse
 import os
 import time
@@ -33,23 +49,23 @@ def run(dataset, size, structures, limit=None):
         t0 = time.time()
         for j, (x, s) in enumerate(Q):
             ts = time.perf_counter()
-            r = ix.rand_exh_src(x, s, rng)
+            r = ix.src_search(x, s, rng)
             cols["time_us"][j] = (time.perf_counter() - ts) * 1e6
             for f, v in zip(("level", "level_deep", "size", "ncand", "visited", "tested"), r):
                 cols[f][j] = v
         cols["fp"] = cols["size"] - nin
-        cols["ar"] = np.where(nin > 0, cols["size"] / np.maximum(nin, 1), np.nan)
+        cols["acc"] = np.where(nin > 0, cols["size"] / np.maximum(nin, 1), np.nan)
         cols["entropy"] = np.log2(cols["ncand"])
 
-        # checks: the answer must contain the query, and on the Tree it must be the node of tree_src
+        # checks: the answer must contain the query, and on the Tree it must be the node of tree_src_search
         assert (cols["fp"] >= 0).all(), f"{name}: an answer does not contain its query"
         if c == 2:
             for j in range(min(200, len(Q))):
-                assert ix.tree_src(*Q[j]) == (cols["level"][j], cols["size"][j]), f"Tree: query {j} differs from tree_src"
+                assert ix.tree_src_search(*Q[j]) == (cols["level"][j], cols["size"][j]), f"Tree: query {j} differs from tree_src_search"
 
         for f, v in cols.items():
             rec[f"{name}|{f}"] = v
-        print(f"  {name:6s} AR mean {np.nanmean(cols['ar']):6.2f} median {np.nanmedian(cols['ar']):5.2f} | "
+        print(f"  {name:6s} A mean {np.nanmean(cols['acc']):6.2f} median {np.nanmedian(cols['acc']):5.2f} | "
               f"level {cols['level'].mean():5.2f} | visited {cols['visited'].mean():6.1f} | "
               f"H>0 on {100 * (cols['entropy'] > 0).mean():4.1f}% of queries, mean H {cols['entropy'].mean():.2f} | "
               f"{cols['time_us'].mean() / 1e3:.2f} ms/query ({time.time() - t0:.0f} s)", flush=True)

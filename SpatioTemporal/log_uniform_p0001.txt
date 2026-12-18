@@ -1,4 +1,0 @@
-nohup: ignoring input
-uniform 2D p0001: N = 524,288, 10,000 queries, median |D cap Q| = 53
-  2D-Tree  AR mean 279.53 median 16.52 | level  8.64 | visited    9.6 | H>0 on  0.0% of queries, mean H 0.00 | 0.23 ms/query (3 s)
-  3-2D-DAG AR mean   3.35 median  2.51 | level 11.72 | visited  146.3 | H>0 on 92.5% of queries, mean H 3.32 | 4.43 ms/query (45 s)

@@ -23,3 +23,6 @@ results_smoke/
 
 # SpatioTemporal study
 SpatioTemporal/data/raw/
+
+!SpatioTemporal/figures/summary.csv
+SpatioTemporal/results/partial/

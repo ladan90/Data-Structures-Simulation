@@ -1,3 +1,30 @@
+"""
+structures1d.py -- the temporal (1D) indexes and SRC-search on them (Sec. 3 and 4 of the paper).
+
+    Tree   = CDag1D(times, M, c=2)
+    3-DAG  = CDag1D(times, M, c=3)
+    5-DAG  = CDag1D(times, M, c=5)
+
+Definitions:
+  * D = {t_0 < t_1 < ... < t_{N-1}}: N distinct integer elements (seconds) in the domain [0, M).
+    The element of rank i is t_i. Cut points: y_0 = 0, y_N = M, y_i = t_i for 0 < i < N.
+  * Every node v holds consecutive elements: D_v = ranks lo, ..., hi-1 (|D_v| = hi - lo), and its canonical range
+    is range_v = [y_lo, y_hi). Hence D_v = D cap range_v. The root holds ranks 0..N-1, range [0, M).
+  * v is a leaf iff |D_v| <= 1. A node with r = |D_v| >= 2 elements and delta_v = floor(r / (2(c-1))) has the
+    children (not necessarily distinct)
+        w_1      = the first ceil(r/2) elements                                         (Tree child)
+        w_{j+1}  = ceil(r/2) elements starting j*delta_v after the first one, j = 1..c-2  (augmented children)
+        w_c      = the last floor(r/2) elements                                         (Tree child)
+    c = 2 gives the Tree; c = 2^alpha + 1 gives the c-DAG.
+  * Nodes at the same level with the same canonical range are one node (several parents). A node is stored as
+    the tuple (level, lo, hi). With N a power of two (N = 2^19 in the experiments), every node at level l
+    holds N / 2^l elements.
+SRC-search (Algorithm 1 of the paper, randomized exhaustive SRC-search):
+  * every node whose range contains Q = [x, x+s) is visited once (the parents of such a node contain Q too,
+    so descending only into children that contain Q reaches all of them);
+  * the candidates are the visited nodes of minimum |D_v|; one of them is returned uniformly at random.
+    Entropy of the returned node = log2(number of candidates).  Search cost = number of visited nodes.
+"""
 import numpy as np
 
 
@@ -7,7 +34,7 @@ class CDag1D:
         if raw.ndim != 1 or len(raw) < 1:
             raise ValueError("times must be a non-empty 1-D array")
         if not np.all(np.equal(np.mod(raw, 1), 0)):
-            raise ValueError("times must be integers (D is a subset of [M])")
+            raise ValueError("times must be integers (seconds)")
         t = raw.astype(np.int64)
         if np.any(t[1:] <= t[:-1]):
             raise ValueError("times must be sorted and distinct")
@@ -58,9 +85,9 @@ class CDag1D:
         return self.y[node[1]] <= qa and qb <= self.y[node[2]]
 
     # ------------------------------------------------------------------ search
-    def tree_src(self, x, s):
-        """SRC on the Tree part (children w_1 and w_c only): the nodes containing Q form one root path, and the
-        answer is its last node. Used as a check. Returns (level, size)."""
+    def tree_src_search(self, x, s):
+        """SRC-search on the Tree inside the index (children w_1 and w_c only): the nodes containing Q form one
+        root-to-node path, and the answer is its last node. Used as a check. Returns (level, |D_v|)."""
         qa, qb = self._check_query(x, s)
         node = self.root
         while node[2] - node[1] > 1:
@@ -75,13 +102,13 @@ class CDag1D:
                 break
         return node[0], node[2] - node[1]
 
-    def rand_exh_src(self, x, s, rng):
-        """Randomized exhaustive SRC-search (PODS Algorithm 4) for Q = [x, x+s).
+    def src_search(self, x, s, rng):
+        """Randomized exhaustive SRC-search (Algorithm 1 of the paper) for Q = [x, x+s).
         rng must be a numpy Generator, np.random.default_rng(seed).
         Returns (level, level_deep, size, ncand, visited, tested):
           level, size = level and |D_v| of the returned node,
-          level_deep  = level of a deepest candidate (= level when N is a power of two, as in our experiments),
-          ncand       = number of candidates (valid nodes of minimum |D_v|),  entropy = log2(ncand),
+          level_deep  = level of a deepest candidate (= level when N is a power of two, as in the experiments),
+          ncand       = number of candidates (nodes containing Q of minimum |D_v|),  entropy = log2(ncand),
           visited     = number of nodes containing Q (search cost),
           tested      = number of containment tests (one per distinct node reached, including the root;
                         the root contains Q because Q is checked to lie inside [0, M))."""

@@ -1,3 +1,20 @@
+"""
+prep_data.py -- download (NYC) and prepare the three datasets (Sec. 5.1 of the paper).
+
+Run from the repo root:
+    python3 SpatioTemporal/src/prep_data.py nyc-download     # ~395 MB from Azure Open Datasets, once
+    python3 SpatioTemporal/src/prep_data.py all              # NYC + Porto + uniform -> data/processed/
+Porto: put train.csv of the ECML/PKDD 2015 taxi data (UCI, doi:10.24432/C55W25) in SpatioTemporal/data/raw/porto/.
+
+For each dataset it writes two files to SpatioTemporal/data/processed/:
+    <name>_1d.npz : times  = sorted distinct pickup times (integer seconds from the start of the period), M
+    <name>_2d.npz : lat, lon = distinct pickup locations, domain = ((lat_lo, lat_hi), (lon_lo, lon_hi))
+Each file holds the set D of N = 2^LOG2N elements, drawn uniformly at random (fixed seed) from all distinct values.
+In 2D, equal coordinates (GPS values have limited precision) are made distinct by the composite order of
+de Berg et al. (Sec. 5.5), with shifts smaller than half of the smallest gap between distinct coordinates.
+It also prints dataset statistics (records, distinct values, skew of all pickups); stats_for_paper.py prints
+every number quoted in the paper.
+"""
 import argparse
 import csv
 import os
@@ -8,7 +25,7 @@ import urllib.request
 import numpy as np
 
 # ---------------------------------------------------------------- settings
-LOG2N = 19                      # N = 2^19 = 524,288 keys per dataset and dimension
+LOG2N = 19                      # N = 2^19 = 524,288 elements per dataset and dimension
 SEED = 66                       # fixed seed: the same sample every run
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -86,16 +103,16 @@ def entropy_ratio(counts):
 
 
 def top_share(counts, frac):
-    """Share of all keys that fall in the busiest `frac` of the cells."""
+    """Share of the counts that fall in the busiest `frac` of the cells."""
     c = np.sort(counts.ravel())[::-1]
     return float(c[:max(1, int(frac * c.size))].sum() / c.sum())
 
 
 # ---------------------------------------------------------------- ties between coordinates
 def break_ties(a, b):
-    """Make the values of coordinate a distinct without changing their order (de Berg et al., Computational Geometry, Sec. 5.5, "composite numbers"): points with the same a are ordered by b and moved apart by less than
-    half the smallest gap between distinct values of a. Different values keep their order; the largest shift is
-    below half the GPS resolution (Porto: < 4.5e-6 degrees, about 0.5 m)."""
+    """Make the values of coordinate a distinct without changing their order (de Berg et al., Computational
+    Geometry, Sec. 5.5, composite numbers): points with the same a are ordered by b and moved apart by less than
+    half of the smallest gap between distinct values of a, so different values keep their order."""
     u = np.unique(a)
     if len(u) == len(a):
         return a.copy()                                   # already distinct (e.g. the uniform data)

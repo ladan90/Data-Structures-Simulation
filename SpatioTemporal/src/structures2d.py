@@ -1,8 +1,43 @@
+"""
+structures2d.py -- the spatial (2D) indexes and SRC-search on them (Sec. 3 and 4 of the paper).
+
+    2D-Tree   = CDag2D(lat, lon, domain, c=2)     kd-tree with median splits, alternating dimensions
+    3-2D-DAG  = CDag2D(lat, lon, domain, c=3)
+    5-2D-DAG  = CDag2D(lat, lon, domain, c=5)
+
+Definitions:
+  * D = a set of N distinct points (lat, lon) in the domain [lo0, hi0) x [lo1, hi1); dimension 0 = lat, 1 = lon.
+    After prep_data.py, all latitudes are distinct and all longitudes are distinct.
+  * Every node v has a canonical range range_v, a half-open rectangle, and holds D_v = D cap range_v. The root's
+    range is the domain. Levels: root = 0, every edge goes from level l to level l + 1.
+  * v is a leaf iff |D_v| <= 1. Otherwise its split dimension is l mod 2 (lat at even levels, lon at odd levels);
+    if D_v has a single coordinate along it (impossible after prep_data.py), the other dimension is used.
+  * Let u_1 < ... < u_r (r >= 2) be the distinct coordinates of D_v along the split dimension. A child spanning
+    the ranks g..h keeps the parent's side along the other dimension, and has side [u_g, u_{h+1}) along the
+    split dimension, where the left (right) end is the parent's if g = 1 (h = r).
+  * Children, with delta_v = floor(r / (2(c-1))):
+        w_1      = ranks 1 .. ceil(r/2)                                            (2D-Tree child)
+        w_{j+1}  = ceil(r/2) ranks starting at rank j*delta_v + 1,  j = 1..c-2     (augmented children)
+        w_c      = ranks ceil(r/2)+1 .. r                                          (2D-Tree child)
+    c = 2 gives the 2D-Tree; c = 2^alpha + 1 gives the c-2D-DAG.
+  * Nodes at the same level with the same rectangle are one node. A node is stored as the tuple
+    (level, a0, b0, a1, b1) = its level and its rectangle [a0, b0) x [a1, b1).
+Implementation: the index is computed on demand during the search (the c-2D-DAG of N = 2^19 points has far too
+many nodes to store). The elements and children of large nodes are cached, which changes only the speed, never
+the answers (tests.py checks several cache thresholds).
+SRC-search (Algorithm 1 of the paper, randomized exhaustive SRC-search):
+  * every node whose range contains Q is visited once;
+  * the candidates are the visited nodes of minimum |D_v|; one of them is returned uniformly at random.
+    Entropy of the returned node = log2(number of candidates).  Search cost = number of visited nodes.
+  * With N a power of two and distinct coordinates, all candidates lie on one level; the search also reports
+    the level of a deepest candidate (level_deep), which then equals the returned level.
+A query is Q = [x0, x0 + s0) x [x1, x1 + s1); Q is inside range_v iff a0 <= x0, x0 + s0 <= b0, a1 <= x1, x1 + s1 <= b1.
+"""
 import numpy as np
 
 
 class CDag2D:
-    def __init__(self, lat, lon, domain, c, cache_min_size=2048, cache_max_mb=2000):
+    def __init__(self, lat, lon, domain, c, cache_min_size=2048, cache_max_mb=2000, kids_max=300_000):
         lat = np.asarray(lat, dtype=np.float64)
         lon = np.asarray(lon, dtype=np.float64)
         (lo0, hi0), (lo1, hi1) = domain
@@ -25,7 +60,8 @@ class CDag2D:
         # cache of large nodes (|D_v| >= T); it changes only the speed, never the answers
         self.T = cache_min_size
         self._points = {}                        # key -> indices of D_v, while the memory budget lasts
-        self._kids = {}                          # key -> children of the node
+        self._kids = {}                          # key -> children of the node, at most kids_max entries
+        self._kids_max = kids_max                # (about 2.4 KB each; without a cap it grows with every query)
         self._cache_left = cache_max_mb * 1e6    # bytes left for _points
 
     # ------------------------------------------------------------------ structure
@@ -60,7 +96,7 @@ class CDag2D:
             right = p_hi if hh == r else float(vals[hh])        # = u_{hh+1}
             ck = (level + 1, left, right, a1, b1) if dim == 0 else (level + 1, a0, b0, left, right)
             out.append((ck, int(cum[hh] - cum[g - 1]), dim, int(u[g - 1]), int(u[hh - 1])))
-        if len(idx) >= self.T:
+        if len(idx) >= self.T and len(self._kids) < self._kids_max:
             self._kids[key] = out
         return out
 
@@ -90,9 +126,9 @@ class CDag2D:
         return key[1] <= qa0 and qb0 <= key[2] and key[3] <= qa1 and qb1 <= key[4]
 
     # ------------------------------------------------------------------ search
-    def tree_src(self, x0, x1, s0, s1):
-        """SRC on the 2D-Tree part (children w_1 and w_c only): the nodes containing Q form one root path, and the
-        answer is its last node. Used as a check. Returns (level, size)."""
+    def tree_src_search(self, x0, x1, s0, s1):
+        """SRC-search on the 2D-Tree inside the index (children w_1 and w_c only): the nodes containing Q form one
+        root-to-node path, and the answer is its last node. Used as a check. Returns (level, |D_v|)."""
         q = self._check_query(x0, x1, s0, s1)
         key, size, idx = self.root, self.N, np.arange(self.N, dtype=np.int32)
         while size > 1:
@@ -106,8 +142,8 @@ class CDag2D:
                 break
         return key[0], size
 
-    def rand_exh_src(self, x0, x1, s0, s1, rng):
-        """Randomized exhaustive SRC-search (PODS Algorithm 4) for Q = [x0, x0+s0) x [x1, x1+s1).
+    def src_search(self, x0, x1, s0, s1, rng):
+        """Randomized exhaustive SRC-search (Algorithm 1 of the paper) for Q = [x0, x0+s0) x [x1, x1+s1).
         rng must be a numpy Generator, np.random.default_rng(seed).
         Returns (level, level_deep, size, ncand, visited, tested), with the same meaning as in structures1d.py."""
         q = self._check_query(x0, x1, s0, s1)
